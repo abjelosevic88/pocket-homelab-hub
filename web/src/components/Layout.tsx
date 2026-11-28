@@ -1,6 +1,6 @@
 import { AskButton } from './AskButton'
 import { OverlayPresence } from './ui'
-import { useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useApp } from '../lib/app-context'
 import { AppIcon } from './AppIcon'
@@ -10,7 +10,10 @@ import { AppSheet } from './AppSheet'
 import { Palette } from './Palette'
 import { PersonalProvider } from '../lib/personal-context'
 import { AppWorkspace } from './experience/AppWorkspace'
-import { DailyProvider, capture } from '../lib/daily-context'
+import { DailyProvider, capture, useDaily } from '../lib/daily-context'
+import { OutboxProvider } from '../lib/outbox'
+import { PassesProvider } from '../lib/passes-context'
+import { OfflineNote, OutboxChip } from './experience/Offline'
 import { QuickCapture } from './experience/QuickCapture'
 import { FocusSession } from './experience/FocusSession'
 import { appearanceFrom, resolvedTheme } from '../lib/theme'
@@ -19,7 +22,13 @@ import { LiveBadge, LiveProvider } from '../lib/live-context'
 
 export default function Layout() {
   const { user } = useApp()
-  return <PersonalProvider key={user?.id} userId={user?.id || 0}><DailyProvider><LiveProvider><Desktop /></LiveProvider></DailyProvider></PersonalProvider>
+  return <PersonalProvider key={user?.id} userId={user?.id || 0}><DailyProvider><Offline uid={user?.id || 0}><LiveProvider><Desktop /></LiveProvider></Offline></DailyProvider></PersonalProvider>
+}
+
+// What keeps working without a connection: captures waiting to be sent, and passes.
+function Offline({ uid, children }: { uid: number; children: React.ReactNode }) {
+  const { refresh } = useDaily()
+  return <OutboxProvider key={uid} uid={uid} onSent={() => { void refresh() }}><PassesProvider key={uid} uid={uid}>{children}</PassesProvider></OutboxProvider>
 }
 
 const TITLES: Record<string, string> = { '/': 'Home', '/today': 'Today', '/apps': 'Apps', '/activity': 'Activity', '/settings': 'Settings', '/help': 'Help' }
@@ -67,6 +76,7 @@ function Desktop() {
         <button className="iconbtn" onClick={() => setPrefs({ theme: mode === 'dark' ? 'light' : 'dark' })} aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>{mode === 'dark' ? <Sun /> : <Moon />}</button>
         <button className="new-button" onClick={() => capture()} aria-label="Quick capture" title="Add a task, note or memory · Ctrl/⌘ Shift K"><Plus /><span>New</span></button>
       </header>}
+      {!inApp && <div className="offline-bar"><OfflineNote /><OutboxChip /></div>}
       <main className="desk-main" hidden={inApp}><Outlet /></main>
       <AppWorkspace />
     </div>

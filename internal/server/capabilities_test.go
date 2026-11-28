@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -713,4 +714,63 @@ func TestAppLinksStayInsideTheApp(t *testing.T) {
 	if appLink("", "/bed/7") != "" {
 		t.Error("an app without an address has no links")
 	}
+}
+
+// The passes coming up come from the app that keeps them, through its own
+// passes link (never the widget's): the barcode arrives as a picture Hub can
+// show with <img> (nothing inside it runs), anything else is dropped, and
+// with the link off nothing is sent and Hub says why. Hub declares the link.
+func TestPassesComeThroughTheirOwnLink(t *testing.T) {
+	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) {})
+	walletManifest := map[string]any{"widget": map[string]any{"title": "Wallet"}, "wallet:passes": true, "offers": []map[string]any{{"scope": "wallet:passes", "name": "Keep your passes on your phone"}}}
+	f.add(t, "wallet", walletManifest, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != PassesPath || r.Header.Get("Authorization") != "Bearer pcx_ann_wallet" {
+			t.Error("passes asked the wrong way", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		writeJSON(w, 200, map[string]any{"passes": []map[string]any{
+			{"id": "12", "kind": "boarding", "kind_label": "Boarding pass", "name": "SJJ → VIE", "starts_at": "2026-11-29T07:15", "seat": "12A", "color": "#123456", "code_format": "pdf417", "code_svg": `<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>`, "url": "/cards/12"},
+			{"id": "13", "kind": "ticket", "name": "Concert", "starts_at": "tomorrow", "color": "red;background:url(x)", "code_svg": `<html><script>alert(1)</script></html>`},
+			{"id": "", "name": "No id"},
+		}})
+	})
+	code, out := get(t, f.hub, "/api/v1/passes", "", f.ann)
+	passes, _ := out["passes"].([]any)
+	if code != 200 || len(passes) != 2 {
+		t.Fatal(code, out)
+	}
+	first, second := passes[0].(map[string]any), passes[1].(map[string]any)
+	if first["app"] != "wallet" || first["seat"] != "12A" || first["color"] != "#123456" || !strings.HasPrefix(fmt.Sprint(first["code"]), "data:image/svg+xml;base64,") || !strings.HasSuffix(fmt.Sprint(first["url"]), "/cards/12") {
+		t.Fatal("first pass", first)
+	}
+	if second["code"] != nil || second["color"] != nil || second["starts_at"] != nil {
+		t.Fatal("unsafe values kept", second)
+	}
+	if f.asked["wallet wallet:passes"] != 1 || f.asked["wallet "+core.ScopeWidget] != 0 {
+		t.Fatal("tokens asked", f.asked)
+	}
+	// Bob may not use Wallet: nothing, and nothing to say.
+	if code, out := get(t, f.hub, "/api/v1/passes", "", f.bob); code != 200 || len(out["passes"].([]any)) != 0 || out["off"] != nil {
+		t.Fatal("bob", code, out)
+	}
+	f.setLink("wallet", "wallet:passes", "off_admin")
+	code, out = get(t, f.hub, "/api/v1/passes", "", f.ann)
+	if off, _ := out["off"].([]any); code != 200 || len(out["passes"].([]any)) != 0 || len(off) != 1 || !strings.Contains(fmt.Sprint(off[0]), "Not allowed in Pocket Core yet") {
+		t.Fatal("link off", code, out)
+	}
+	// Hub asks Core for the link when it registers.
+	var found bool
+	for _, u := range f.s.manifestAfterRegister(t) {
+		found = found || (u.App == "wallet" && len(u.Scopes) == 1 && u.Scopes[0] == "wallet:passes")
+	}
+	if !found {
+		t.Fatal("no wallet:passes link declared")
+	}
+}
+
+func (s *Server) manifestAfterRegister(t *testing.T) []core.Use {
+	t.Helper()
+	if err := s.registerWithCore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s.manifest().Uses
 }

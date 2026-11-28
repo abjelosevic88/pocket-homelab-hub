@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from './app-context'
-import { api, V1 } from './api'
+import { api, unreachable, V1 } from './api'
+import { recall, remember } from './vault'
 import { homeWidgets } from './widgets'
 import type { Tile } from './types'
 
@@ -22,7 +23,9 @@ export type Daily = { date: string; refreshed_at: string; sources: DailySource[]
 export const figuresOf = (s: DailySource): Figure[] => s.figures ?? s.metrics.map(m => ({ label: m.label, value: String(m.value) }))
 export const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 // refreshApps asks only these apps' widgets again (their slugs), after a live event.
-const DailyContext = createContext<{ data: Daily | null; loading: boolean; error: boolean; refresh: () => Promise<void>; refreshApps: (kinds: string[]) => Promise<void> }>({ data: null, loading: false, error: false, refresh: async () => {}, refreshApps: async () => {} })
+// savedAt: data is the copy kept on this device from then (Hub could not be reached); null when fresh.
+type DailyCtx = { data: Daily | null; loading: boolean; error: boolean; savedAt: number | null; refresh: () => Promise<void>; refreshApps: (kinds: string[]) => Promise<void> }
+const DailyContext = createContext<DailyCtx>({ data: null, loading: false, error: false, savedAt: null, refresh: async () => {}, refreshApps: async () => {} })
 export const useDaily = () => useContext(DailyContext)
 // The launcher tile behind an app of the day, and how to open the app. An app
 // that is not on the launcher list gets a stand-in tile (for its icon and
@@ -42,10 +45,14 @@ export function useDailyApps() {
 }
 export const capture = (kind?: string) => window.dispatchEvent(new CustomEvent('hub:capture', { detail: { kind } }))
 export function DailyProvider({ children }: { children: ReactNode }) {
-  const { launcher, prefs } = useApp()
+  const { launcher, prefs, user } = useApp()
+  const uid = user?.id || 0
   // The apps whose widget is on Home are asked first, however many apps have one.
   const want = useMemo(() => [...new Set(homeWidgets(prefs.home_widgets).flatMap(w => w.kind === 'app' && w.config.appKey ? [w.config.appKey] : []))].sort().join(','), [prefs.home_widgets])
   const [data, setData] = useState<Daily | null>(null), [loading, setLoading] = useState(false), [error, setError] = useState(false)
+  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const shown = useRef<Daily | null>(null)
+  shown.current = data
   const busy = useRef(false), alive = useRef(true), again = useRef(false), latest = useRef<() => Promise<void>>(async () => {})
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const refresh = useCallback(async () => {
@@ -54,14 +61,23 @@ export function DailyProvider({ children }: { children: ReactNode }) {
     try {
       const value = await api.get<Daily>(`${V1}/daily?date=${localDay()}${want ? `&want=${encodeURIComponent(want)}` : ''}`)
       if (!Array.isArray(value.sources) || !Array.isArray(value.destinations)) throw Error('Unsupported daily response')
-      if (alive.current) { setData(value); setError(false) }
-    } catch { if (alive.current) { setError(true); setData(null) } }
+      if (alive.current) { setData(value); setError(false); setSavedAt(null) }
+      if (uid) void remember(uid, 'daily', value)
+    } catch (err) {
+      if (!alive.current) return
+      // Without Hub, the last day this device saw stays up, marked with its time.
+      const kept = unreachable(err) && uid ? (shown.current ? null : await recall<Daily>(uid, 'daily')) : null
+      if (unreachable(err) && (shown.current || kept)) {
+        if (kept) { setData(kept.value); setSavedAt(kept.at) } else setSavedAt(at => at ?? Date.now())
+        setError(false)
+      } else { setError(true); setData(null); setSavedAt(null) }
+    }
     finally {
       busy.current = false; if (alive.current) setLoading(false)
       // Something changed while this was on its way (a widget was added): ask once more.
       if (again.current) { again.current = false; if (alive.current) void latest.current() }
     }
-  }, [want])
+  }, [want, uid])
   latest.current = refresh
   // Just the apps that changed: their new widgets take the place of the old ones.
   // While a full refresh is on its way, it is asked once more instead.
@@ -78,6 +94,13 @@ export function DailyProvider({ children }: { children: ReactNode }) {
       })
     } catch { /* the next full refresh tries again */ }
   }, [])
+  // Open with the copy kept on this device while the real day loads.
+  useEffect(() => {
+    if (!uid || launcher?.core !== 'ok') return
+    let on = true
+    void recall<Daily>(uid, 'daily').then(kept => { if (on && kept && !shown.current) { setData(kept.value); setSavedAt(kept.at) } })
+    return () => { on = false }
+  }, [uid, launcher?.core])
   useEffect(() => {
     if (launcher?.core !== 'ok') { setData(null); return }
     void refresh()
@@ -86,5 +109,5 @@ export function DailyProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', tick)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
   }, [launcher?.core, refresh])
-  return <DailyContext.Provider value={{ data, loading, error, refresh, refreshApps }}>{children}</DailyContext.Provider>
+  return <DailyContext.Provider value={{ data, loading, error, savedAt, refresh, refreshApps }}>{children}</DailyContext.Provider>
 }

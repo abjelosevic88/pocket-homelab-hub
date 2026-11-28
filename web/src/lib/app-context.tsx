@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { api, V1 } from './api'
+import { api, unreachable, V1 } from './api'
+import { claim, forgetShown, owner, recall, remember, wipe } from './vault'
+import { flushOutbox } from './outbox'
 import { useNavigate } from 'react-router-dom'
 import type { AuthStatus, Launcher, Prefs, Tile, User } from './types'
 
@@ -30,6 +32,9 @@ type Ctx = {
   setPalette: (v: boolean) => void
   editing: boolean
   setEditing: (v: boolean) => void
+  // offline: Hub could not be reached; what shows is the copy kept on this device (from savedAt).
+  offline: boolean
+  savedAt: number | null
 }
 
 // insideApp: the address is on the app's own site (same origin, under its base path).
@@ -78,6 +83,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const prefsRevision = useRef(0)
   const [prefsError, setPrefsError] = useState(false)
   const [prefsSaving, setPrefsSaving] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [savedAt, setSavedAt] = useState<number | null>(null)
   const flushPrefs = useCallback((): Promise<void> => {
     if (savingPrefs.current) return savingPrefs.current
     if (!pendingPrefs.current) return Promise.resolve()
@@ -104,7 +111,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [flushPrefs])
 
   const refresh = useCallback(async () => {
-    try { setStatus(await api.get<AuthStatus>(`${V1}/auth/status`)) } catch { setStatus(s => s) }
+    try {
+      const s = await api.get<AuthStatus>(`${V1}/auth/status`)
+      // The offline copy belongs to the person signed in now; a session that
+      // ended (not a sign-out) drops what was shown but keeps waiting captures.
+      if (s.user) { await claim(s.user.id).catch(() => {}); void remember(s.user.id, 'status', s) }
+      else void forgetShown()
+      setStatus(s); setOffline(false)
+    } catch (err) {
+      if (!unreachable(err)) { setStatus(s => s); return }
+      // Hub can't be reached: open with what this device kept for the person.
+      const uid = await owner()
+      const [s, l] = uid ? await Promise.all([recall<AuthStatus>(uid, 'status'), recall<Launcher>(uid, 'launcher')]) : [null, null]
+      setOffline(true)
+      if (s?.value.user && l) {
+        setStatus(cur => cur ?? s.value)
+        setLauncher(cur => cur ?? l.value)
+        setSavedAt(at => at ?? l.at)
+        if (!prefsRevision.current && !pendingPrefs.current) { prefsRef.current = l.value.prefs || {}; setPrefsState(l.value.prefs || {}) }
+      }
+    }
   }, [])
 
   const reload = useCallback(async () => {
@@ -114,18 +140,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const l = await api.get<Launcher>(`${V1}/launcher`)
       setLauncher(l)
       setLauncherError(false)
+      setOffline(false); setSavedAt(Date.now())
+      if (l.me?.id) void remember(l.me.id, 'launcher', l)
       if (revision === prefsRevision.current && !pendingPrefs.current && !savingPrefs.current) {
         prefsRef.current = l.prefs || {}
         setPrefsState(l.prefs || {})
       }
-    } catch { setLauncherError(true) } finally { setLoading(false) }
+    } catch (err) { setLauncherError(true); if (unreachable(err)) setOffline(true) } finally { setLoading(false) }
   }, [])
 
   const logout = useCallback(async () => {
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
     await flushPrefs()
     if (pendingPrefs.current) return // Keep unsaved personal notes available for retry.
-    await api.post(`${V1}/auth/logout`)
+    // Send what is waiting first; signing out throws away this device's copy and its key.
+    await Promise.race([flushOutbox(), new Promise(r => setTimeout(r, 5000))])
+    try { await api.post(`${V1}/auth/logout`) } catch (err) { if (!unreachable(err)) throw err }
+    await wipe()
     pendingPrefs.current = null
     prefsRef.current = {}
     setPrefsState({})
@@ -139,6 +170,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { setOpenAt(m => Object.keys(m).every(k => openApps.includes(k)) ? m : Object.fromEntries(Object.entries(m).filter(([k]) => openApps.includes(k)))) }, [openApps])
 
   useEffect(() => { refresh() }, [refresh])
+  // Back online: ask again, so the copy on screen is replaced by the real thing.
+  useEffect(() => {
+    const back = () => { void refresh().then(() => { if (status?.user) void reload() }) }
+    window.addEventListener('online', back)
+    return () => window.removeEventListener('online', back)
+  })
   useEffect(() => {
     const onUnauth = () => refresh()
     window.addEventListener('hub:unauthorized', onUnauth)
@@ -213,6 +250,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const value: Ctx = { status, user: status?.user || null, refresh, logout, launcher, reload, loading, launcherError, prefs, prefsError, prefsSaving, retryPrefs: flushPrefs, setPrefs, tiles, allTiles, dockTiles, openApps, setOpenApps, open, openAt, sheet, setSheet, palette, setPalette, editing, setEditing }
+  const value: Ctx = { status, user: status?.user || null, refresh, logout, launcher, reload, loading, launcherError, prefs, prefsError, prefsSaving, retryPrefs: flushPrefs, setPrefs, tiles, allTiles, dockTiles, openApps, setOpenApps, open, openAt, sheet, setSheet, palette, setPalette, editing, setEditing, offline, savedAt }
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>
 }

@@ -3,6 +3,7 @@ import { useApp } from '../lib/app-context'
 import { figuresOf, useDaily, useDailyApps, capture, type DailySource } from '../lib/daily-context'
 import { AppIcon } from '../components/AppIcon'
 import { Journal, Note, Refresh, Task } from '../components/icons'
+import { PassesShelf } from '../components/experience/Offline'
 
 // Hub's own words for the four apps it has always shown. Every other app is
 // named by the title it gave its widget, and says "nothing" in its own line.
@@ -44,6 +45,7 @@ export default function TodayPage() {
       <button className="quick-action qa-note" onClick={() => capture('note')}><span><Note /></span><strong>Write a note</strong></button>
       <button className="quick-action qa-moment" onClick={() => capture('moment')}><span><Journal /></span><strong>Save a memory</strong></button>
     </section>
+    <PassesShelf />
     {error ? <div className="daily-error" role="alert"><h2>Today couldn’t be loaded.</h2><p>Your apps still have everything — open them directly, or try again in a moment.</p><button className="btn" onClick={refresh}>Try again</button></div> : loading && !data ? <p role="status" className="muted">Gathering your day…</p> : <div className="daily-grid">{sources.map(s => <DailyCard key={s.app_key} source={s} />)}</div>}
     {!error && data && !sources.length && <div className="daily-error"><h2>Nothing to show yet</h2><p>Apps that have a summary to share, such as Tasks, Habits, Kitchen and Notes, show up here on their own.</p><Link className="btn" to="/apps">Browse apps</Link></div>}
     {!error && data && waiting > 0 && <p className="daily-more">{waiting === 1 ? 'One more app has a summary.' : `${waiting} more apps have a summary.`} Add its widget on Home to see it here too.</p>}

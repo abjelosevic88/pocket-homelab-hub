@@ -136,6 +136,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/activity", s.handleActivity)
 			r.Get("/daily", s.handleDaily)
 			r.Post("/capture", s.handleCapture)
+			r.Get("/passes", s.handlePasses)
 			r.Get("/prefs", s.handleGetPrefs)
 			r.Put("/prefs", s.handlePutPrefs)
 			r.Get("/system", s.handleSystemInfo)
@@ -272,8 +273,12 @@ func (s *Server) registerWithCore(ctx context.Context) error {
 				break
 			}
 		}
+		// Tickets and boarding passes kept on the phone for when it is offline (passes.go).
+		if offersPasses(a) {
+			uses = append(uses, core.Use{App: a.Slug, Scopes: []string{passesScope(a.Slug)}, Reason: "Keep your tickets and boarding passes coming up on your phone, with their barcodes, so they open without a connection"})
+		}
 	}
-	sort.Slice(uses, func(i, j int) bool { return uses[i].App < uses[j].App })
+	sort.SliceStable(uses, func(i, j int) bool { return uses[i].App < uses[j].App })
 	s.coreMu.Lock()
 	changed := fmt.Sprint(uses) != fmt.Sprint(s.uses)
 	s.uses = uses
@@ -343,8 +348,16 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 	}
 	if f, err := s.webFS.Open(path); err == nil {
 		f.Close()
-		if strings.HasPrefix(path, "assets/") {
+		switch {
+		case strings.HasPrefix(path, "assets/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case path == "index.html" || path == "sw.js" || path == "manifest.webmanifest":
+			// The page and its service worker are always asked again, so a new
+			// version is picked up on the next visit (no stale shell).
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if path == "sw.js" {
+			w.Header().Set("Service-Worker-Allowed", "/")
 		}
 		http.FileServerFS(s.webFS).ServeHTTP(w, r)
 		return

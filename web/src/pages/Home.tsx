@@ -7,6 +7,7 @@ import { AppIcon } from '../components/AppIcon'
 import { Modal, OverlayPresence, Spinner } from '../components/ui'
 import { Check, Journal, Note, Phone, Plus, Refresh, Task, Timer, X } from '../components/icons'
 import { HomeDailyOverview } from './Today'
+import { PassesShelf } from '../components/experience/Offline'
 import { WidgetBoard } from '../components/widgets/WidgetBoard'
 import { SpaceEditor } from '../components/experience/SpaceEditor'
 import { spacesFor, spaceTiles, type Space } from '../lib/experience'
@@ -63,6 +64,8 @@ export default function HomePage() {
         <button className="quick-action qa-moment" onClick={() => capture('moment')} title="For your journal"><span><Journal /></span><strong>Save a memory</strong></button>
         <button className="quick-action qa-focus" onClick={() => window.dispatchEvent(new Event('hub:focus'))} title="25 quiet minutes"><span><Timer /></span><strong>Focus timer</strong></button>
       </section>
+
+      <PassesShelf />
 
       {favorites.length > 0 && <section className="home-favorites" aria-label="Favorites">
         <h2 className="shelf-label">Favorites</h2>

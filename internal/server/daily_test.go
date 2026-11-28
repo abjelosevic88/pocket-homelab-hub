@@ -383,29 +383,93 @@ func TestCaptureDeduplicatesAndRechecksAccess(t *testing.T) {
 		t.Fatal("revoked write was forwarded")
 	}
 }
-func TestCaptureUnknownOutcomeNeverRetriesMutation(t *testing.T) {
+
+// A capture through an app's link whose answer never came back goes to the
+// app again with the same request id (the app answers the same and adds
+// nothing), so a phone's waiting captures can be sent again safely. One on
+// its way is not sent twice at once; one cut off a while ago is.
+func TestCaptureUnknownOutcomeIsSentAgainWithTheSameRequestID(t *testing.T) {
 	var writes atomic.Int32
-	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) { writes.Add(1); w.WriteHeader(500) })
+	var mu sync.Mutex
+	ids := map[string]int{}
+	fail := atomic.Bool{}
+	fail.Store(true)
+	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) {
+		writes.Add(1)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		ids[fmt.Sprint(body["request_id"])]++
+		mu.Unlock()
+		if fail.Load() {
+			w.WriteHeader(500)
+			return
+		}
+		writeJSON(w, 201, map[string]any{"id": "31", "title": "An idea"})
+	})
 	body := `{"request_id":"capture-request-0002","app_key":"notes-4","kind":"note","text":"An idea"}`
 	for i := 0; i < 2; i++ {
 		code, out := f.post(t, f.ann, body)
-		if code != 502 || out["status"] != "unknown" {
+		if code != 502 || out["status"] != "unknown" || out["retry"] != true {
 			t.Fatal(code, out)
 		}
 	}
-	if writes.Load() != 1 {
-		t.Fatal("uncertain mutation was sent twice")
+	if writes.Load() != 2 || ids["capture-request-0002"] != 2 {
+		t.Fatal("an unanswered capture was not sent again with its request id", writes.Load(), ids)
 	}
-	// A pending row, as after a crash, is also never forwarded again.
-	_, err := f.s.store.DB.Exec("UPDATE capture_requests SET http_status=0,result=''")
-	if err != nil {
+	// A pending row, on its way just now, is not sent a second time.
+	if _, err := f.s.store.DB.Exec("UPDATE capture_requests SET http_status=0,result='',attempt_at=?", stamp(time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := f.post(t, f.ann, body); code != 409 || out["status"] != "unknown" {
+	if code, out := f.post(t, f.ann, body); code != 409 || out["status"] != "unknown" || out["retry"] != true {
+		t.Fatal(code, out)
+	}
+	if writes.Load() != 2 {
+		t.Fatal("a capture on its way was sent twice")
+	}
+	// Cut off a while ago (a restart): sent again, and this time it is kept.
+	if _, err := f.s.store.DB.Exec("UPDATE capture_requests SET attempt_at=?", stamp(time.Now().Add(-2*time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	fail.Store(false)
+	if code, out := f.post(t, f.ann, body); code != 201 || out["item_id"] != "31" {
+		t.Fatal(code, out)
+	}
+	// Kept: the receipt answers from now on, nothing more reaches the app.
+	if code, _ := f.post(t, f.ann, body); code != 201 || writes.Load() != 3 {
+		t.Fatal("a kept capture was sent again", code, writes.Load())
+	}
+	// Different words under the same id are refused.
+	if code, _ := f.post(t, f.ann, strings.Replace(body, "An idea", "Another", 1)); code != 409 || writes.Load() != 3 {
+		t.Fatal("changed capture", code)
+	}
+}
+
+// Day's journal moment goes to Day's own route, which knows no request id:
+// an answer that never came back is never sent a second time.
+func TestMomentUnknownOutcomeNeverRetriesMutation(t *testing.T) {
+	var writes atomic.Int32
+	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			writes.Add(1)
+		}
+		w.WriteHeader(500)
+	})
+	body := `{"request_id":"capture-request-0012","app_key":"day-5","kind":"moment","text":"A walk"}`
+	for i := 0; i < 2; i++ {
+		code, out := f.post(t, f.ann, body)
+		if code != 502 || out["status"] != "unknown" || out["retry"] != nil {
+			t.Fatal(code, out)
+		}
+	}
+	if _, err := f.s.store.DB.Exec("UPDATE capture_requests SET http_status=0,result='',attempt_at=?", stamp(time.Now().Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.post(t, f.ann, body); code != 409 || out["status"] != "unknown" || out["retry"] != false {
 		t.Fatal(code, out)
 	}
 	if writes.Load() != 1 {
-		t.Fatal("interrupted capture was resent")
+		t.Fatal("an uncertain moment was sent twice", writes.Load())
 	}
 }
 

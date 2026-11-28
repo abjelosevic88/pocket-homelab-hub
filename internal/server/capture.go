@@ -221,12 +221,28 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 	normalized, _ := json.Marshal(in)
 	sum := sha256.Sum256(normalized)
 	digest := hex.EncodeToString(sum[:])
-	result, err := s.store.DB.ExecContext(r.Context(), "INSERT INTO capture_requests(user_id,request_id,digest) VALUES(?,?,?) ON CONFLICT DO NOTHING", uid, in.RequestID, digest)
+	now := time.Now().UTC()
+	result, err := s.store.DB.ExecContext(r.Context(), "INSERT INTO capture_requests(user_id,request_id,digest,attempt_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", uid, in.RequestID, digest, stamp(now))
 	if err != nil {
 		s.fail(w, err, "reserve capture")
 		return
 	}
 	inserted, _ := result.RowsAffected()
+	if inserted == 0 && contract {
+		// A contract capture whose answer never came back (or that was cut off
+		// mid-way, long enough ago) goes to the app again with the same request
+		// id: the app answers the same and adds nothing. One request takes it.
+		retake, err := s.store.DB.ExecContext(r.Context(), `UPDATE capture_requests SET http_status=0,result='',attempt_at=?
+			WHERE user_id=? AND request_id=? AND digest=? AND (
+				(http_status>=500 AND json_extract(result,'$.status')='unknown') OR
+				(http_status=0 AND COALESCE(NULLIF(attempt_at,''),created_at)<?))`,
+			stamp(now), uid, in.RequestID, digest, stamp(now.Add(-captureInFlight)))
+		if err != nil {
+			s.fail(w, err, "retake capture")
+			return
+		}
+		inserted, _ = retake.RowsAffected()
+	}
 	if inserted == 0 {
 		var savedDigest, receipt string
 		var status int
@@ -239,7 +255,7 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if status == 0 {
-			writeJSON(w, 409, map[string]any{"error": "This capture may already have reached the app. Check there before starting a new one.", "status": "unknown", "app_key": target.Key})
+			writeJSON(w, 409, map[string]any{"error": "This capture may already have reached the app. Check there before starting a new one.", "status": "unknown", "app_key": target.Key, "retry": contract})
 			return
 		}
 		writeJSON(w, status, json.RawMessage(receipt))
@@ -257,6 +273,10 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 			s.forgetCapable(p.user.Email)
 		}
 		status, receipt = contractReceipt(*target, in.Kind, saved, requestErr)
+		if receipt["status"] == "unknown" {
+			// Safe to send again with the same request id (see above).
+			receipt["retry"] = true
+		}
 	} else {
 		var saved struct {
 			ID int64 `json:"id"`
@@ -281,6 +301,13 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, status, receipt)
 }
+
+// captureInFlight is how long a capture handed to the app counts as on its
+// way: past the 12-second call and the receipt, it was cut off.
+const captureInFlight = time.Minute
+
+// stamp is a time as the capture table keeps it (store.Now's shape).
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // unconfirmedReceipt is what the person hears when the app did not say "saved".
 func unconfirmedReceipt(target personalApp, code int) (int, map[string]any) {

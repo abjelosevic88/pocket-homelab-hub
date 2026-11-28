@@ -3,6 +3,7 @@ import { api, ApiError, V1 } from '../../lib/api'
 import { localDay, useDaily, useDailyApps, type Destination } from '../../lib/daily-context'
 import { Modal, OverlayPresence } from '../ui'
 import { Journal, Note, Task } from '../icons'
+import { sendable, useOutbox } from '../../lib/outbox'
 
 // The three things Hub has always offered come first, with their own wording.
 // Everything else comes from what each app says it can keep (its manifest).
@@ -39,7 +40,8 @@ export function QuickCapture() {
   const { data, error: connectionError, loading, refresh } = useDaily()
   const [visible, setVisible] = useState(false), [draft, setDraft] = useState<Draft>(() => fresh())
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState(''), [uncertain, setUncertain] = useState(false)
-  const [saved, setSaved] = useState<{ app_key: string; label: string; url?: string } | null>(null)
+  const [saved, setSaved] = useState<{ app_key: string; label: string; url?: string; waiting?: boolean } | null>(null)
+  const outbox = useOutbox()
   const destinations = (data?.destinations || []).filter(d => tileOf(d))
   const choices = choicesFrom(destinations)
   const choice = choices.find(c => c.id === draft.choice) || choices[0]
@@ -75,8 +77,18 @@ export function QuickCapture() {
     try {
       // Only what this kind takes is sent; words typed for another kind stay in the draft.
       const attempt = { request_id: draft.request_id, app_key: target.app_key, kind: target.capture_kind, title: has('title') ? draft.title : '', text: draft.text, due: has('due') ? draft.due : '', date: has('date') ? day : '' }
-      const result = await api.post<{ status: string; app_key: string; url?: string }>(`${V1}/capture`, attempt)
-      if (result.status !== 'saved') throw Error('No save confirmation received')
+      // Without a connection (or when Hub or the app did not answer) it waits on this
+      // device under the same request id and is sent on its own later, never twice.
+      const wait = async () => {
+        if (!await outbox.add(attempt, choice.label, target.name)) return false
+        setSaved({ app_key: target.app_key, label: choice.label, waiting: true }); setUncertain(false)
+        return true
+      }
+      if (navigator.onLine === false && await wait()) return
+      let result: { status: string; app_key: string; url?: string }
+      try { result = await api.post<{ status: string; app_key: string; url?: string }>(`${V1}/capture`, attempt) }
+      catch (err) { if (sendable(err) && await wait()) return; throw err }
+      if (result.status !== 'saved') throw new ApiError(502, 'No save confirmation received', { status: 'unknown' })
       setSaved({ app_key: result.app_key, label: choice.label, url: result.url }); setUncertain(false); void refresh()
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Your capture could not be confirmed.')
@@ -88,8 +100,8 @@ export function QuickCapture() {
   const openTarget = (at?: string) => { const app = destinations.find(d => d.app_key === (saved?.app_key || target?.app_key)); if (app) { setVisible(false); openApp(app, at) } }
   const lower = choice.label.toLowerCase()
   const cells = (has('due') ? 1 : 0) + (has('date') ? 1 : 0) + 1
-  return <OverlayPresence>{visible && <Modal className="capture-sheet" title={saved ? 'Saved' : 'Add something new'} onClose={() => setVisible(false)}>
-    {saved ? <div className="capture-success"><span>✓</span><h3>{saved.label} saved.</h3><p>You’ll find it in {destinations.find(d => d.app_key === saved.app_key)?.name || 'your app'}.</p><div className="row">{saved.url ? <button className="btn primary" onClick={() => openTarget(saved.url)}>Open it</button> : <button className="btn primary" onClick={() => openTarget()}>Open app</button>}<button className="btn" onClick={reset}>Add another</button></div></div> : <form className="widget-form capture-form" onSubmit={e => { e.preventDefault(); void save() }}>
+  return <OverlayPresence>{visible && <Modal className="capture-sheet" title={saved ? saved.waiting ? 'Waiting to send' : 'Saved' : 'Add something new'} onClose={() => setVisible(false)}>
+    {saved?.waiting ? <div className="capture-success capture-waiting"><span>↻</span><h3>{saved.label} kept on this device.</h3><p>It goes to {destinations.find(d => d.app_key === saved.app_key)?.name || 'your app'} when you’re online.</p><div className="row"><button className="btn primary" onClick={reset}>Add another</button></div></div> : saved ? <div className="capture-success"><span>✓</span><h3>{saved.label} saved.</h3><p>You’ll find it in {destinations.find(d => d.app_key === saved.app_key)?.name || 'your app'}.</p><div className="row">{saved.url ? <button className="btn primary" onClick={() => openTarget(saved.url)}>Open it</button> : <button className="btn primary" onClick={() => openTarget()}>Open app</button>}<button className="btn" onClick={reset}>Add another</button></div></div> : <form className="widget-form capture-form" onSubmit={e => { e.preventDefault(); void save() }}>
       <p className="capture-intro">A task to do, a note to keep, or a memory for your journal.{more.length > 0 && ' Your other apps are under More.'}</p>
       <fieldset disabled={busy || uncertain} className="capture-fields">
         <div className="capture-kinds" aria-label="Capture type">{choices.slice(0, FIRST.length).map(c => <button type="button" key={c.id} aria-pressed={choice.id === c.id} onClick={() => change({ choice: c.id, app_key: '' })}>{c.id === 'task' ? <Task size={18} /> : c.id === 'note' ? <Note size={18} /> : <Journal size={18} />} {c.label}</button>)}
