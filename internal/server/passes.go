@@ -17,14 +17,18 @@ import (
 
 // Passes: the tickets and boarding passes coming up, with their barcodes, so
 // a phone can show them at the gate without a connection (the browser keeps
-// them encrypted). An app that keeps passes offers "<slug>:passes" (Pocket
-// Wallet: wallet:passes) and answers PassesPath; Hub declares a link to each
-// such app (registerWithCore), which the admin switches on in Core → Links.
+// them encrypted). An app that keeps passes (passApps: Pocket Wallet) offers
+// "<slug>:passes" and answers PassesPath; Hub declares a link to it
+// (registerWithCore), which the admin switches on in Core → Links.
 // The widget link never carries a barcode.
 const PassesPath = "/api/v1/passes/offline"
 
 // passesScope is the link Hub asks an app for its passes with.
 func passesScope(slug string) string { return slug + ":passes" }
+
+// passApps are the apps whose "<slug>:passes" means this answer. The name
+// alone is not enough: Pocket Email's mail:passes is its .pkpass files, for Wallet.
+var passApps = map[string]bool{"wallet": true}
 
 const (
 	maxPasses   = 12
@@ -105,6 +109,9 @@ func (s *Server) handlePasses(w http.ResponseWriter, r *http.Request) {
 }
 
 func offersPasses(app coreApp) bool {
+	if !passApps[app.Slug] {
+		return false
+	}
 	for _, o := range app.Manifest.Offers {
 		if o.Scope == passesScope(app.Slug) {
 			return true

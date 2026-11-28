@@ -722,6 +722,10 @@ func TestAppLinksStayInsideTheApp(t *testing.T) {
 // with the link off nothing is sent and Hub says why. Hub declares the link.
 func TestPassesComeThroughTheirOwnLink(t *testing.T) {
 	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) {})
+	// Pocket Email's mail:passes is something else (its .pkpass files, for Wallet): never asked.
+	f.add(t, "mail", map[string]any{"mail:passes": true, "offers": []map[string]any{{"scope": "mail:passes"}}}, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("mail was asked for passes", r.URL.Path)
+	})
 	walletManifest := map[string]any{"widget": map[string]any{"title": "Wallet"}, "wallet:passes": true, "offers": []map[string]any{{"scope": "wallet:passes", "name": "Keep your passes on your phone"}}}
 	f.add(t, "wallet", walletManifest, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != PassesPath || r.Header.Get("Authorization") != "Bearer pcx_ann_wallet" {
@@ -761,6 +765,9 @@ func TestPassesComeThroughTheirOwnLink(t *testing.T) {
 	var found bool
 	for _, u := range f.s.manifestAfterRegister(t) {
 		found = found || (u.App == "wallet" && len(u.Scopes) == 1 && u.Scopes[0] == "wallet:passes")
+		if u.App == "mail" {
+			t.Fatal("a link to mail declared", u)
+		}
 	}
 	if !found {
 		t.Fatal("no wallet:passes link declared")
