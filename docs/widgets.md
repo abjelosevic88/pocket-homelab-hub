@@ -32,3 +32,34 @@ Widget definitions, sizes and configuration types live in `web/src/lib/widgets.t
 Layout and contents use the existing per-person `/api/v1/prefs` endpoint (`home_widgets`, `home_show_spaces`, `home_show_apps`). The preference payload limit is 256 KiB to accommodate full checklists in multibyte scripts. No migration or shared customer-content table is introduced. Saving is debounced and serialized; failures preserve pending edits and expose retry, refresh cannot overwrite pending edits, and sign-out waits for successful saving. A browser departure with pending changes prompts before leaving where supported. Like other preferences, concurrent edits from separate devices are last-write-wins; this is not collaborative document editing.
 
 Widget layout syncs through the account; recent apps and the focus timer remain browser-local. Activity uses the home screen’s shared refresh; widgets do not independently poll services. The four connected widgets and every app's own widget use the shared Today refresh, which asks first for the apps whose widget is on Home; remaining app widgets derive data from the current launcher. See [Today and capture](daily-and-capture.md). The shared clock updates every 15 seconds. No weather, appointment or storage figures are fabricated. Task, Habits and Notes figures come from each app's own widget, read through its Core link; Kitchen's meal plan from its own API. A further app needs no change here: it declares `widget` in its manifest and serves `GET /api/v1/pocket/widget` (Core `docs/capabilities.md`); Hub reaches it through a Core link, never with the person's own token.
+
+## Live events
+
+When something happens in one of the person's apps, Pocket Core's event reaches their open Hub pages within a second (`GET /api/v1/live`, see the [README](../README.md#live-badges-instead-of-waiting-for-the-next-refresh) for who gets what). For an event from app X:
+
+- X's widget is asked again: events within 1.5 s are gathered into one `GET /api/v1/daily?only=X,Y`, and the answer replaces just those widgets. A hidden page waits; the full refresh runs when it is shown again.
+- X's icon in the sidebar and its tab get a dot, until the person opens X. Nothing is badged while X is the app in front. The dot does not move or pulse.
+- An open activity feed (the page or the widget) gets the line at the top. `event: resync` (the page may have missed events) reloads it and Today once.
+
+Without a live stream nothing changes: widgets, the launcher and the feed keep their usual refresh.
+
+### Apps open in a tab
+
+Hub talks to the app in each tab with `postMessage`, only on the app's own origin:
+
+```js
+// Hub → app: one of the person's events, from this app only (no payload: ask your own API)
+{ type: 'pocket-hub:event', event: { id: 41, topic: 'tasks.created', subject: 'task:7', created_at: '…' } }
+
+// app → Hub: the app's own count on its icon and tab (0 clears it). Accepted only from
+// that tab's frame and the app's origin; anything else is ignored.
+window.parent.postMessage({ type: 'pocket-app:report', count: 3 }, hubOrigin)
+```
+
+A count the app sets stays until the app changes it; the dot from an event goes when the person opens the app.
+
+These are the web Hub's half of `window.pocketApp`, which Pocket Core's shared `/pocket-ask.js` gives every app (Core `docs/ask.md`). That script talks to the native Hub through `window.pocketHub`. For the web Hub it needs two backwards-compatible additions there, with no change in Hub:
+
+- `pocketApp.report({ count })`: when there is no `window.pocketHub` and the page is in a frame, also post `{ type: 'pocket-app:report', count }` to `window.parent`.
+- `pocketApp.onEvent(fn)` → `unsubscribe`: call `fn(event)` for each `pocket-hub:event` message from `window.parent`. Treat it as "refresh now", never as data: read the change from your own API.
+

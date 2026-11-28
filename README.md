@@ -87,8 +87,15 @@ Without `CORE_URL` the hub starts, signs you in with a password if `PASSWORD_LOG
 | a token to read one app's widget or keep one quick line there: valid only in that app, for that one scope, for five minutes | the hub, for the person's email | `POST /api/v1/links/token` |
 | box name, Core version, uptime | the hub | `GET /api/v1/system` |
 | activity | the person first (`GET /api/v1/events`, which Core answers only for admins), else the hub through its `events:read` links, filtered to the person | `GET /api/v1/events` |
+| live events (badges, widget refresh) | the hub, one connection for everyone, resumed with `Last-Event-ID` after a drop | `GET /api/v1/events/stream?topics=*` |
 
 Rules the feed applies before showing anything: an event that names a person (`user_email`) is shown only to that person; a household event (none named) is shown when its app is on the person's list; `core.*` events other than `core.app.*` are for admins.
+
+### Live: badges instead of waiting for the next refresh
+
+Hub keeps one Server-Sent Events connection to Core's event stream with its own token (reconnecting with backoff, resuming from the last event id, and treating 70 s without a ping as a drop). Core only gives that token events it may read: Hub's own, and those of apps whose `events:read` link is on for the person the event belongs to. Hub then passes each event to the open pages of exactly **one person**: the owner the event names (`user_email`, `owner_email` or `user`, read as Core reads them), matched on the email of the Hub account. An event that names nobody, or two different people, goes to nobody, admins included. Only accounts whose email Pocket Core vouches for (signed in with Core, or a Core token) get a live stream; a password-only account gets `204` and keeps polling.
+
+On the page (`GET /api/v1/live`): an event from app X asks X's widget again (one `GET /api/v1/daily?only=X` for a burst), puts a dot on X's icon in the sidebar and its tab until the person opens X, and adds the line to an open activity feed. The dot is static (no animation, no timer). When Core can't be followed, nothing changes: the page polls as before. Apps open in a tab hear about their own events and can set their own count; see [docs/widgets.md](docs/widgets.md#live-events).
 
 ### Widgets and quick capture come from the apps
 
@@ -112,7 +119,7 @@ From then on Core makes the link for every app that offers one, apps installed l
 
 Two apps offer neither yet, so Hub keeps one hand-written route for each, called with the person's own token at the address Core has for them: Kitchen's meal plan for the day (its widget) and a journal moment in Day (quick capture). Once one of them offers the same thing through Core, Hub uses the link only. An app may also name its shelf (`category`: "Money", "Home", "Media"…); Hub puts it on the nearest of its own shelves. Details: [Today and capture](docs/daily-and-capture.md).
 
-The hub's own API is small: `/api/v1/launcher`, `/activity`, `/daily`, `/capture`, `/prefs`, `/system`, and the usual `/auth/*`. It accepts the hub session cookie or a Core token (`Authorization: Bearer pcd_…`), so the Pocket Homelab app can read the same launcher. See [docs/configuration.md](docs/configuration.md).
+The hub's own API is small: `/api/v1/launcher`, `/activity`, `/daily`, `/capture`, `/prefs`, `/system`, `/live`, and the usual `/auth/*`. It accepts the hub session cookie or a Core token (`Authorization: Bearer pcd_…`), so the Pocket Homelab app can read the same launcher. See [docs/configuration.md](docs/configuration.md).
 
 ## Develop
 

@@ -7,6 +7,7 @@ import { AppIcon } from '../components/AppIcon'
 import { Spinner } from '../components/ui'
 import { External, Refresh } from '../components/icons'
 import { friendlyName } from '../lib/catalog'
+import { addLiveEvent, useLiveEvents } from '../lib/live-context'
 
 export default function ActivityPage() {
   const { tiles } = useApp()
@@ -14,6 +15,8 @@ export default function ActivityPage() {
   const [busy, setBusy] = useState(false)
   const load = async () => { setBusy(true); try { setA(await api.get<Activity>(`${V1}/activity`)) } catch { /* shown as empty */ } finally { setBusy(false) } }
   useEffect(() => { load(); const t = window.setInterval(() => { if (document.visibilityState === 'visible') load() }, 30000); return () => window.clearInterval(t) }, [])
+  // New events show up as they happen; a missed stretch reloads the list.
+  useLiveEvents(e => { if (e) setA(prev => addLiveEvent(prev, e)); else void load() })
 
   const days: [string, Activity['events']][] = []
   for (const e of a?.events || []) {

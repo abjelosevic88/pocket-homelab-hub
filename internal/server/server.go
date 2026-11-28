@@ -52,6 +52,8 @@ type Server struct {
 
 	capableMu   sync.Mutex
 	capableSeen map[string]any // who offers a capability to a person (scope + email), for capableTTL
+
+	live *liveHub // Core's events, passed on to each person's open pages (live.go)
 }
 
 // New creates a server.
@@ -59,7 +61,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger, webFS fs.FS) *Se
 	return &Server{cfg: cfg, store: st, log: log, webFS: webFS, started: time.Now(),
 		core:      core.New(cfg.CoreURL, core.Options{DB: st.DB, TokenFile: cfg.DataDir + "/core.token", UserAgent: "pocket-hub/" + Version}),
 		oidc:      &oidcProvider{issuerURL: cfg.OIDCIssuer},
-		refreshes: map[string]*sync.Mutex{}, capableSeen: map[string]any{}}
+		refreshes: map[string]*sync.Mutex{}, capableSeen: map[string]any{}, live: newLiveHub()}
 }
 
 // Bootstrap seeds the first admin (if configured) and starts the Core registration loop.
@@ -85,7 +87,9 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	_ = s.store.PurgeSessions(ctx)
 	if s.core.Configured() {
 		go s.coreLoop(ctx)
+		go s.newCoreFollower().run(ctx)
 	}
+	go func() { <-ctx.Done(); s.live.close() }()
 	return nil
 }
 
@@ -98,8 +102,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(s.logging)
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Compress(5))
-	r.Use(middleware.Timeout(60 * time.Second))
+	r.Use(middleware.Compress(5)) // leaves text/event-stream alone
 
 	r.Get("/pocket-ask.js", s.core.AskWidget("hub"))
 	r.Get("/healthz", s.handleHealth)
@@ -109,14 +112,22 @@ func (s *Server) Router() http.Handler {
 	}
 
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Post("/auth/login", s.handleLogin)
-		r.Post("/auth/setup", s.handleSetup)
-		r.Get("/auth/status", s.handleAuthStatus)
-		r.Get("/auth/oidc/start", s.handleOIDCStart)
-		r.Get("/auth/oidc/callback", s.handleOIDCCallback)
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(60 * time.Second))
+			r.Post("/auth/login", s.handleLogin)
+			r.Post("/auth/setup", s.handleSetup)
+			r.Get("/auth/status", s.handleAuthStatus)
+			r.Get("/auth/oidc/start", s.handleOIDCStart)
+			r.Get("/auth/oidc/callback", s.handleOIDCCallback)
+		})
+
+		// The live stream stays open for as long as the page does, so it is the
+		// one route without the 60-second request timeout.
+		r.With(s.requireAuth).Get("/live", s.handleLive)
 
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
+			r.Use(middleware.Timeout(60 * time.Second))
 			r.Post("/auth/logout", s.handleLogout)
 			r.Get("/auth/me", s.handleMe)
 			r.Put("/auth/me", s.handleUpdateMe)
@@ -311,6 +322,7 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 		"version": Version, "uptime_s": int(time.Since(s.started).Seconds()), "base_url": s.cfg.BaseURL,
 		"core":            map[string]any{"configured": s.core.Configured(), "url": s.cfg.CoreURL, "public_url": s.corePublicURL(), "registered": ok, "error": errStr},
 		"refresh_seconds": s.cfg.RefreshSeconds,
+		"live":            map[string]any{"following": s.live.isConnected(), "pages": s.live.pages()},
 	})
 }
 

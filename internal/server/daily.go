@@ -463,6 +463,22 @@ func (s *Server) handleDaily(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ask, rest := pickSources(apps, want)
+	// only: the apps that just told Core something changed (their slugs). Just
+	// their widgets are asked, and the page puts them in place of the old ones.
+	only := map[string]bool{}
+	for _, kind := range strings.Split(r.URL.Query().Get("only"), ",") {
+		if kind = strings.TrimSpace(kind); kind != "" && len(only) < maxDailySources {
+			only[kind] = true
+		}
+	}
+	if len(only) > 0 {
+		ask, rest = nil, nil
+		for _, app := range apps {
+			if only[app.Kind] && app.source() {
+				ask = append(ask, app)
+			}
+		}
+	}
 	sources := []dailySource{}
 	for _, app := range ask {
 		src := dailySource{personalApp: app, State: "ready", Items: []dailyItem{}, Metrics: []dailyMetric{}, Figures: []dailyFigure{}}
@@ -478,7 +494,7 @@ func (s *Server) handleDaily(w http.ResponseWriter, r *http.Request) {
 	// An app that has a widget Core does not let Hub read for this person is
 	// not asked; it is listed with the reason, so an empty widget explains itself.
 	for _, app := range apps {
-		if app.widget != nil && !app.source() {
+		if len(only) == 0 && app.widget != nil && !app.source() {
 			offer := dailyOffer{personalApp: app, Off: linkOffSentence(app.widgetLink.state)}
 			offer.Title, offer.What = widgetWords(app)
 			more = append(more, offer)
@@ -508,7 +524,11 @@ func (s *Server) handleDaily(w http.ResponseWriter, r *http.Request) {
 		}(i)
 	}
 	wg.Wait()
-	writeJSON(w, http.StatusOK, map[string]any{"date": date, "sources": sources, "more": more, "destinations": destinationsOf(apps), "refreshed_at": time.Now().UTC().Format(time.RFC3339)})
+	out := map[string]any{"date": date, "sources": sources, "more": more, "destinations": destinationsOf(apps), "refreshed_at": time.Now().UTC().Format(time.RFC3339)}
+	if len(only) > 0 {
+		out["partial"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // widgetWords are the title and the description the app gave its widget.

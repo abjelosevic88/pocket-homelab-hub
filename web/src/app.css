@@ -184,6 +184,10 @@ input[type=checkbox] { accent-color: var(--accent); }
 .side-favorites button:hover { background: var(--surface-2); }
 .side-favorites button > span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-favorites p { padding: 4px 12px; font-size: .8rem; color: var(--text-3); line-height: 1.5; }
+/* Live: something new in an app since it was last opened. Static on purpose: no animation. */
+.live-badge { display: inline-block; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.live-badge.count { width: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: .7rem; font-weight: 650; line-height: 18px; text-align: center; color: #fff; }
+.workspace-tab .live-badge { margin-left: 2px; }
 .side-spacer { flex: 1; min-height: 16px; }
 .side-account { display: flex; align-items: center; gap: 10px; padding: 10px; margin-top: 8px; border-top: 1px solid var(--border); padding-top: 16px; }
 .side-account > span:nth-child(2) { flex: 1; min-width: 0; }
@@ -577,6 +581,7 @@ a.avatar { text-decoration: none; }
 .workspace-mode .side-favorites button.current { background: var(--surface-2); }
 .workspace-mode .side-favorites button.current::before { height: 20px; margin-top: -10px; background: var(--accent); }
 .workspace-mode .side-favorites .dot { position: absolute; top: 5px; right: 5px; }
+.workspace-mode .side-favorites .live-badge { position: absolute; bottom: 3px; right: 2px; box-shadow: 0 0 0 2px var(--surface); }
 .workspace-mode .side-account { padding: 10px 0 2px; margin-top: 4px; justify-content: center; }
 .workspace-mode .side-account .avatar { width: 32px; height: 32px; font-size: .82rem; }
 .app-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }

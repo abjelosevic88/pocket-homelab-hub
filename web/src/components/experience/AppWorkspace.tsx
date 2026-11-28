@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LiveBadge, useLive } from '../../lib/live-context'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { frameAddress, useApp } from '../../lib/app-context'
 import type { Tile } from '../../lib/types'
@@ -31,7 +32,7 @@ export function AppWorkspace() {
   return <section className="app-workspace" hidden={!key} aria-label="App workspace">
     <div className="workspace-bar">
       <button className="iconbtn workspace-home" onClick={() => navigate('/')} aria-label="Back to Home" title="Home"><Home /></button>
-      <div className="workspace-tabs" aria-label="Open apps">{apps.map(t => <div key={t.key} className={`workspace-tab ${t.key === key ? 'active' : ''}`}><button onClick={() => open(t)} aria-current={t.key === key ? 'page' : undefined} title={t.name}><AppIcon t={t} size={18} /><span>{t.name.replace(/^Pocket /, '')}</span></button><button className="tab-close" onClick={() => close(t.key)} aria-label={`Close ${t.name}`} title="Close"><X size={14} /></button></div>)}<button className="workspace-add" onClick={() => setPalette(true)} aria-label="Open another app" title="Open another app · ⌘K"><Plus size={16} /></button></div>
+      <div className="workspace-tabs" aria-label="Open apps">{apps.map(t => <div key={t.key} className={`workspace-tab ${t.key === key ? 'active' : ''}`}><button onClick={() => open(t)} aria-current={t.key === key ? 'page' : undefined} title={t.name}><AppIcon t={t} size={18} /><span>{t.name.replace(/^Pocket /, '')}</span><LiveBadge tileKey={t.key} /></button><button className="tab-close" onClick={() => close(t.key)} aria-label={`Close ${t.name}`} title="Close"><X size={14} /></button></div>)}<button className="workspace-add" onClick={() => setPalette(true)} aria-label="Open another app" title="Open another app · ⌘K"><Plus size={16} /></button></div>
       <div className="workspace-tools">
         <button className="iconbtn" onClick={() => setPalette(true)} aria-label="Search apps" title="Search apps · ⌘K"><Search /></button>
         <button className="iconbtn" onClick={() => capture()} aria-label="Quick capture" title="Add a task, note or memory · Ctrl/⌘ Shift K"><Plus /></button>
@@ -48,6 +49,8 @@ export function AppWorkspace() {
 
 function AppFrame({ tile, at, active, onHelp }: { tile: Tile; at?: string; active: boolean; onHelp: () => void }) {
   const [state, setState] = useState<'loading' | 'responded' | 'slow'>('loading')
+  const { registerFrame } = useLive()
+  useEffect(() => () => registerFrame(tile.key, null), [tile.key, registerFrame])
   useEffect(() => {
     const id = window.setTimeout(() => setState(s => s === 'loading' ? 'slow' : s), 12000)
     return () => window.clearTimeout(id)
@@ -56,7 +59,7 @@ function AppFrame({ tile, at, active, onHelp }: { tile: Tile; at?: string; activ
   const src = frameAddress(tile, at)
   const supported = /^https?:\/\//i.test(src) && !(window.location.protocol === 'https:' && src.startsWith('http:'))
   return <div className="frame-container" hidden={!active}>
-    {supported ? <iframe title={tile.name} src={src} className="app-frame" onLoad={() => setState('responded')} onError={() => setState('slow')} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-presentation allow-pointer-lock" allow="fullscreen; picture-in-picture; clipboard-write; microphone" referrerPolicy="strict-origin-when-cross-origin" /> : <div className="workspace-empty"><h2>This app can’t open here yet.</h2><p>It needs a secure (https) address. The person who looks after your box can set one up.</p></div>}
+    {supported ? <iframe ref={el => registerFrame(tile.key, el)} title={tile.name} src={src} className="app-frame" onLoad={() => setState('responded')} onError={() => setState('slow')} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-presentation allow-pointer-lock" allow="fullscreen; picture-in-picture; clipboard-write; microphone" referrerPolicy="strict-origin-when-cross-origin" /> : <div className="workspace-empty"><h2>This app can’t open here yet.</h2><p>It needs a secure (https) address. The person who looks after your box can set one up.</p></div>}
     {supported && state !== 'responded' && <div className="frame-loading" role="status"><AppIcon t={tile} size={36} /><span>{state === 'loading' ? `Opening ${tile.name.replace(/^Pocket /, '')}…` : 'This is taking longer than usual…'}</span>{state === 'slow' && <button className="text-button" onClick={onHelp}>Get help</button>}</div>}
   </div>
 }

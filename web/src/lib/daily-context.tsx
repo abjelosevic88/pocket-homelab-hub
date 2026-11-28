@@ -21,7 +21,8 @@ export type Daily = { date: string; refreshed_at: string; sources: DailySource[]
 // The numbers as the app worded them ("4 of 6"); metrics holds only the whole numbers.
 export const figuresOf = (s: DailySource): Figure[] => s.figures ?? s.metrics.map(m => ({ label: m.label, value: String(m.value) }))
 export const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
-const DailyContext = createContext<{ data: Daily | null; loading: boolean; error: boolean; refresh: () => Promise<void> }>({ data: null, loading: false, error: false, refresh: async () => {} })
+// refreshApps asks only these apps' widgets again (their slugs), after a live event.
+const DailyContext = createContext<{ data: Daily | null; loading: boolean; error: boolean; refresh: () => Promise<void>; refreshApps: (kinds: string[]) => Promise<void> }>({ data: null, loading: false, error: false, refresh: async () => {}, refreshApps: async () => {} })
 export const useDaily = () => useContext(DailyContext)
 // The launcher tile behind an app of the day, and how to open the app. An app
 // that is not on the launcher list gets a stand-in tile (for its icon and
@@ -62,6 +63,21 @@ export function DailyProvider({ children }: { children: ReactNode }) {
     }
   }, [want])
   latest.current = refresh
+  // Just the apps that changed: their new widgets take the place of the old ones.
+  // While a full refresh is on its way, it is asked once more instead.
+  const refreshApps = useCallback(async (kinds: string[]) => {
+    if (!kinds.length) return
+    if (busy.current) { again.current = true; return }
+    try {
+      const value = await api.get<Daily>(`${V1}/daily?date=${localDay()}&only=${encodeURIComponent(kinds.join(','))}`)
+      if (!Array.isArray(value.sources) || !alive.current) return
+      setData(d => {
+        if (!d || d.date !== value.date) return d
+        const fresh = new Map(value.sources.map(s => [s.app_key, s]))
+        return { ...d, sources: d.sources.map(s => fresh.get(s.app_key) || s), refreshed_at: value.refreshed_at }
+      })
+    } catch { /* the next full refresh tries again */ }
+  }, [])
   useEffect(() => {
     if (launcher?.core !== 'ok') { setData(null); return }
     void refresh()
@@ -70,5 +86,5 @@ export function DailyProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', tick)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
   }, [launcher?.core, refresh])
-  return <DailyContext.Provider value={{ data, loading, error, refresh }}>{children}</DailyContext.Provider>
+  return <DailyContext.Provider value={{ data, loading, error, refresh, refreshApps }}>{children}</DailyContext.Provider>
 }

@@ -15,6 +15,7 @@ import { usePersonal } from '../lib/personal-context'
 import { greeting } from '../lib/format'
 import { friendlyName, isDown } from '../lib/catalog'
 import { categorize } from '../lib/categories'
+import { addLiveEvent, useLiveEvents } from '../lib/live-context'
 
 export default function HomePage() {
   const { launcher, tiles, dockTiles, prefs, setPrefs, open, setSheet, editing, setEditing, reload, loading, launcherError, status, user } = useApp()
@@ -29,6 +30,7 @@ export default function HomePage() {
     const t = window.setInterval(load, 60000)
     return () => { alive = false; window.clearInterval(t) }
   }, [launcher?.box?.apps_up])
+  useLiveEvents(e => { if (e) setActivity(a => addLiveEvent(a, e)) })
 
   if (!launcher) return <div className="center">{launcherError ? <div className="daily-error"><h2>Your box is taking a moment.</h2><p>We couldn’t load your apps. Check that the box is switched on, then try again.</p><button className="btn primary" onClick={reload}>Try again</button></div> : <Spinner />}</div>
   if (launcher.core === 'reconnect') return <Connect kind="reconnect" name={status?.oidc_name || 'Pocket Core'} />

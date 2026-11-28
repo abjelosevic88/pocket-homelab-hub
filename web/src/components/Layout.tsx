@@ -15,10 +15,11 @@ import { QuickCapture } from './experience/QuickCapture'
 import { FocusSession } from './experience/FocusSession'
 import { appearanceFrom, resolvedTheme } from '../lib/theme'
 import { friendlyName } from '../lib/catalog'
+import { LiveBadge, LiveProvider } from '../lib/live-context'
 
 export default function Layout() {
   const { user } = useApp()
-  return <PersonalProvider key={user?.id} userId={user?.id || 0}><DailyProvider><Desktop /></DailyProvider></PersonalProvider>
+  return <PersonalProvider key={user?.id} userId={user?.id || 0}><DailyProvider><LiveProvider><Desktop /></LiveProvider></DailyProvider></PersonalProvider>
 }
 
 const TITLES: Record<string, string> = { '/': 'Home', '/today': 'Today', '/apps': 'Apps', '/activity': 'Activity', '/settings': 'Settings', '/help': 'Help' }
@@ -44,7 +45,7 @@ function Desktop() {
       </nav>
       <div className="side-label">Favorites</div>
       <div className="side-favorites sidebar-favorites">
-        {dockTiles.length ? dockTiles.map(t => <button key={t.key} className={`${openApps.includes(t.key) ? 'open' : ''} ${loc.pathname === `/app/${encodeURIComponent(t.key)}` ? 'current' : ''}`} onClick={() => open(t)} onContextMenu={e => { e.preventDefault(); setSheet(t) }} aria-label={`Open ${t.name}`} title={t.name}><AppIcon t={t} size={26} /><span>{friendlyName(t)}</span>{t.status && t.status !== 'ok' && <span className="dot down" aria-label="Not responding" />}</button>) : <p>Star an app in its details to keep it here.</p>}
+        {dockTiles.length ? dockTiles.map(t => <button key={t.key} className={`${openApps.includes(t.key) ? 'open' : ''} ${loc.pathname === `/app/${encodeURIComponent(t.key)}` ? 'current' : ''}`} onClick={() => open(t)} onContextMenu={e => { e.preventDefault(); setSheet(t) }} aria-label={`Open ${t.name}`} title={t.name}><AppIcon t={t} size={26} /><span>{friendlyName(t)}</span><LiveBadge tileKey={t.key} />{t.status && t.status !== 'ok' && <span className="dot down" aria-label="Not responding" />}</button>) : <p>Star an app in its details to keep it here.</p>}
       </div>
       <div className="side-spacer" />
       <nav className="side-nav" aria-label="Help and settings">

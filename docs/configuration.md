@@ -42,8 +42,10 @@ Base path `/api/v1`. The session cookie, or `Authorization: Bearer <Core token>`
 | GET/PUT | `/auth/me` | `{user, core_linked}`; PUT `{name, current_password, new_password}` |
 | GET | `/launcher` | `{me, prefs, core: ok\|reconnect\|unconfigured\|unreachable, apps:[tile], box:{name, core_url, core_version, core_uptime_s, counts, apps_up, apps_checked}, refresh_seconds}` |
 | GET | `/activity` | `{events:[…], scope: box\|mine\|none}`, at most 100, newest first, already filtered for the caller |
+| GET | `/daily?date=&want=&only=` | Today: each app's widget and the quick-capture destinations. `only=<slug,…>` asks just those apps' widgets (after a live event) and answers `partial: true` |
+| GET | `/live` | the caller's own events as Server-Sent Events: `event: status` `{"live":bool}` (whether Hub follows Core now), `id:` + one event, `event: resync` (something may have been missed: refresh once). Send `Last-Event-ID` to get your events since then; `204` when the account has no live stream (not signed in with Pocket Core). Not under the 60 s request timeout; a `: ping` every 25 s; the sign-in is checked again every 100 s |
 | GET/PUT | `/prefs` | the caller's layout as one JSON object (≤ 256 KiB): `wallpaper`, `wallpaper_url`, `density`, `labels`, `group`, `clock24`, `order`, `dock`, `hidden`, `spaces`, `active_space`, `home_widgets`, `home_show_spaces`, `home_show_apps` |
-| GET | `/system` | hub version, uptime, Core registration state |
+| GET | `/system` | hub version, uptime, Core registration state, `live: {following, pages}` |
 | GET | `/healthz` · `/readyz` · `/metrics` | outside `/api/v1` |
 
 A tile: `{key, id, type, slug, name, group, url, open_url, icon, pocket, status, version, description, last_seen_at, last_error, publishes}`. `key` is stable per Core service row and is what `prefs.order`, `dock` and `hidden` refer to.
