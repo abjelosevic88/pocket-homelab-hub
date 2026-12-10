@@ -136,6 +136,8 @@ func (s *Server) Router() http.Handler {
 			r.Get("/activity", s.handleActivity)
 			r.Get("/daily", s.handleDaily)
 			r.Post("/capture", s.handleCapture)
+			r.Get("/waiting", s.handleWaiting)
+			r.Post("/waiting/decide", s.handleDecide)
 			r.Get("/passes", s.handlePasses)
 			r.Get("/prefs", s.handleGetPrefs)
 			r.Put("/prefs", s.handlePutPrefs)
@@ -238,6 +240,8 @@ func (s *Server) manifest() core.Manifest {
 	m.Uses = []core.Use{
 		core.UseEvery(core.ScopeWidget, "Show a few lines from each of your apps on your home screen and on Today"),
 		core.UseEvery(core.ScopeCapture, "Keep a quick line you type in Pocket Hub in the app you choose"),
+		core.UseEvery(core.ScopeWaiting, "Show one list of the things that wait for you in your apps"),
+		core.UseEvery(core.ScopeDecide, "Do what you tap in that list, in the app the thing is in: file it, mark it done, rate it"),
 	}
 	s.coreMu.Lock()
 	m.Uses = append(m.Uses, s.uses...)

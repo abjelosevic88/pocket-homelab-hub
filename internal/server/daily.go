@@ -50,7 +50,7 @@ const (
 	// capableTTL is how long Hub remembers who offers a capability to a person.
 	// A link switched off still stops the very next call: tokens are never kept.
 	capableTTL = 45 * time.Second
-	// capableMax bounds that memory (people × two scopes).
+	// capableMax bounds that memory (people × scopes).
 	capableMax = 512
 )
 
@@ -254,9 +254,33 @@ func (s *Server) capable(ctx context.Context, email, scope string) []core.Capabl
 func (s *Server) forgetCapable(email string) {
 	s.capableMu.Lock()
 	defer s.capableMu.Unlock()
-	for _, scope := range []string{core.ScopeWidget, core.ScopeCapture} {
+	for _, scope := range []string{core.ScopeWidget, core.ScopeCapture, core.ScopeWaiting, core.ScopeDecide} {
 		delete(s.capableSeen, scope+" "+strings.ToLower(email))
 	}
+}
+
+// listedApp is an app Core named for a capability, as the person knows it: with
+// the key, name and icon of its entry on their launcher list, or, when the list
+// does not have it, under its slug with the address a browser opens it at.
+func listedApp(a core.CapableApp, services []coreService) personalApp {
+	app := personalApp{Key: a.App, Kind: a.App, Name: firstNonEmpty(a.Name, a.App), Icon: a.Icon, public: strings.TrimRight(firstNonEmpty(a.PublicURL, a.URL), "/")}
+	app.AppURL = app.public
+	for _, sv := range services {
+		if sv.Pocket && sv.Type == a.App {
+			app.Key, app.Name, app.AppURL = fmt.Sprintf("%s-%d", sv.Type, sv.ID), firstNonEmpty(sv.Name, app.Name), ""
+			app.Icon = firstNonEmpty(sv.Icon, app.Icon)
+			break
+		}
+	}
+	return app
+}
+
+// linkShown reports whether Hub mentions an app Core named for a capability: one
+// whose link is on, or off only because of a switch in Core, so Hub can say
+// which. An app the person may not use at all is not mentioned, and Hub is
+// never its own source.
+func linkShown(a core.CapableApp) bool {
+	return a.App != "hub" && (a.On || a.State == "off_admin" || a.State == "off_person")
 }
 
 // personalApps lists the apps Hub may talk to for this person, and returns the
@@ -306,34 +330,19 @@ func (s *Server) personalApps(ctx context.Context, p *principal) ([]personalApp,
 		if i, ok := at[a.App]; ok {
 			return &out[i]
 		}
-		app := personalApp{Key: a.App, Kind: a.App, Name: firstNonEmpty(a.Name, a.App), Icon: a.Icon, public: strings.TrimRight(firstNonEmpty(a.PublicURL, a.URL), "/")}
-		app.AppURL = app.public
-		for _, sv := range services {
-			if sv.Pocket && sv.Type == a.App {
-				app.Key, app.Name, app.AppURL = fmt.Sprintf("%s-%d", sv.Type, sv.ID), firstNonEmpty(sv.Name, app.Name), ""
-				app.Icon = firstNonEmpty(sv.Icon, app.Icon)
-				break
-			}
-		}
 		at[a.App] = len(out)
-		out = append(out, app)
+		out = append(out, listedApp(a, services))
 		return &out[len(out)-1]
 	}
-	// An app whose link is off is kept only when a switch in Core is the
-	// reason, so its empty widget can say so; an app the person may not use at
-	// all is not mentioned.
-	shown := func(a core.CapableApp) bool {
-		return a.App != "hub" && (a.On || a.State == "off_admin" || a.State == "off_person")
-	}
 	for _, a := range s.capable(ctx, email, core.ScopeWidget) {
-		if !shown(a) || a.Widget == nil {
+		if !linkShown(a) || a.Widget == nil {
 			continue
 		}
 		app := linked(a)
 		app.widget, app.widgetLink = a.Widget, linkStand{on: a.On, state: a.State}
 	}
 	for _, a := range s.capable(ctx, email, core.ScopeCapture) {
-		if !shown(a) || a.Capture == nil || len(a.Capture.Kinds) == 0 {
+		if !linkShown(a) || a.Capture == nil || len(a.Capture.Kinds) == 0 {
 			continue
 		}
 		app := linked(a)

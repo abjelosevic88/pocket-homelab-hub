@@ -83,8 +83,8 @@ Without `CORE_URL` the hub starts, signs you in with a password if `PASSWORD_LOG
 |---|---|---|
 | the person's tiles | the person (their OIDC tokens from sign-in, refreshed; or the `pcd_`/`pcu_` token a phone presented) | `GET /api/v1/me/services` |
 | health, version, description of Pocket apps already on the list, and the `category` (shelf) an app names for itself | the hub (`pca_`) | `GET /api/v1/apps` |
-| which apps offer a widget or quick capture to this person, and whether each link is on | the hub, for the person's email | `GET /api/v1/links/status?user=&scope=pocket:widget` / `pocket:capture` |
-| a token to read one app's widget or keep one quick line there: valid only in that app, for that one scope, for five minutes | the hub, for the person's email | `POST /api/v1/links/token` |
+| which apps offer a widget, quick capture or a list of what waits to this person, and whether each link is on | the hub, for the person's email | `GET /api/v1/links/status?user=&scope=pocket:widget` / `pocket:capture` / `pocket:waiting` / `pocket:decide` |
+| a token to read one app's widget, keep one quick line there, read what waits there or settle one item: valid only in that app, for that one scope, for five minutes | the hub, for the person's email | `POST /api/v1/links/token` |
 | box name, Core version, uptime | the hub | `GET /api/v1/system` |
 | activity | the person first (`GET /api/v1/events`, which Core answers only for admins), else the hub through its `events:read` links, filtered to the person | `GET /api/v1/events` |
 | live events (badges, widget refresh) | the hub, one connection for everyone, resumed with `Last-Event-ID` after a drop | `GET /api/v1/events/stream?topics=*` |
@@ -105,6 +105,8 @@ Hub has no list of apps it can show a widget for or send a quick line to. A Pock
 |---|---|---|
 | the app's widget | `GET /api/v1/pocket/widget` with a link token for `pocket:widget` | a source in `GET /api/v1/daily` (a card on Today, a widget in the gallery) |
 | a quick line | `POST /api/v1/pocket/capture` with a link token for `pocket:capture` | a destination in `GET /api/v1/daily`, saved through `POST /api/v1/capture` |
+| what waits for the person there (a memo to sort, a visit to rate) | `GET /api/v1/pocket/waiting` with a link token for `pocket:waiting` | a source in `GET /api/v1/waiting`, one list across the apps |
+| one of the app's own actions on one waiting item | `POST /api/v1/pocket/waiting` with a link token for `pocket:decide` | a tap on that list, sent through `POST /api/v1/waiting/decide` |
 
 So a new app needs nothing in Hub: once it offers the capability, its widget and its capture kinds are there.
 
@@ -113,13 +115,18 @@ So a new app needs nothing in Hub: once it offers the capability, its widget and
 - **Show a summary** (`pocket:widget`): "Show a few lines from each of your apps on your home screen and on Today"
 - **Keep a quick line** (`pocket:capture`): "Keep a quick line you type in Pocket Hub in the app you choose"
 
+The list of what waits has two rules of its own, switched on in the same place. For now the list is read by the Pocket Homelab app; Hub's own page comes later.
+
+- **See what waits for you** (`pocket:waiting`): "Show one list of the things that wait for you in your apps"
+- **Decide what waits** (`pocket:decide`): "Do what you tap in that list, in the app the thing is in: file it, mark it done, rate it"
+
 From then on Core makes the link for every app that offers one, apps installed later included. The admin can still switch a single app off on the same page, and each person can switch a single app off for themselves in Pocket Core → Settings → *Apps acting for me*. An app whose link is off is not asked; its widget says why it is empty, and quick capture leaves it out.
 
 **What goes where.** A link token works only in the one app, only on the one route, for five minutes. The person's own Core token, which works as the person everywhere, is not used for any of this. Tasks, Habits and Notes are reached through their links like every other app; when a link is off, their widget says why and quick capture leaves them out.
 
 Two apps offer neither yet, so Hub keeps one hand-written route for each, called with the person's own token at the address Core has for them: Kitchen's meal plan for the day (its widget) and a journal moment in Day (quick capture). Once one of them offers the same thing through Core, Hub uses the link only. An app may also name its shelf (`category`: "Money", "Home", "Media"…); Hub puts it on the nearest of its own shelves. Details: [Today and capture](docs/daily-and-capture.md).
 
-The hub's own API is small: `/api/v1/launcher`, `/activity`, `/daily`, `/capture`, `/prefs`, `/system`, `/live`, and the usual `/auth/*`. It accepts the hub session cookie or a Core token (`Authorization: Bearer pcd_…`), so the Pocket Homelab app can read the same launcher. See [docs/configuration.md](docs/configuration.md).
+The hub's own API is small: `/api/v1/launcher`, `/activity`, `/daily`, `/capture`, `/waiting`, `/waiting/decide`, `/prefs`, `/system`, `/live`, and the usual `/auth/*`. It accepts the hub session cookie or a Core token (`Authorization: Bearer pcd_…`), so the Pocket Homelab app can read the same launcher. See [docs/configuration.md](docs/configuration.md).
 
 ## Develop
 

@@ -43,6 +43,8 @@ Base path `/api/v1`. The session cookie, or `Authorization: Bearer <Core token>`
 | GET | `/launcher` | `{me, prefs, core: ok\|reconnect\|unconfigured\|unreachable, apps:[tile], box:{name, core_url, core_version, core_uptime_s, counts, apps_up, apps_checked}, refresh_seconds}` |
 | GET | `/activity` | `{events:[…], scope: box\|mine\|none}`, at most 100, newest first, already filtered for the caller |
 | GET | `/daily?date=&want=&only=` | Today: each app's widget and the quick-capture destinations. `only=<slug,…>` asks just those apps' widgets (after a live event) and answers `partial: true` |
+| GET | `/waiting?limit=` | what waits for the caller in their apps, one list: `{total, refreshed_at, sources:[{app_key, …, state, total, can_decide, items:[{id, kind, title, …, actions}]}], off:[…]}`. `limit` is items per app (10, at most 50) |
+| POST | `/waiting/decide` | do one of an item's actions in its app: `{request_id, app_key, id, kind, action, value}` → `{status: done\|gone\|failed\|unknown, …}` |
 | GET | `/live` | the caller's own events as Server-Sent Events: `event: status` `{"live":bool}` (whether Hub follows Core now), `id:` + one event, `event: resync` (something may have been missed: refresh once). Send `Last-Event-ID` to get your events since then; `204` when the account has no live stream (not signed in with Pocket Core). Not under the 60 s request timeout; a `: ping` every 25 s; the sign-in is checked again every 100 s |
 | GET/PUT | `/prefs` | the caller's layout as one JSON object (≤ 256 KiB): `wallpaper`, `wallpaper_url`, `density`, `labels`, `group`, `clock24`, `order`, `dock`, `hidden`, `spaces`, `active_space`, `home_widgets`, `home_show_spaces`, `home_show_apps` |
 | GET | `/system` | hub version, uptime, Core registration state, `live: {following, pages}` |
@@ -59,3 +61,5 @@ pocket-hub version
 ```
 
 `GET /api/v1/daily?date=YYYY-MM-DD[&want=app_key,…]` returns personal app summaries and capture destinations, for every app that offers a widget or quick capture to the person through a Core link (the two rules under Pocket Core → Links → Pocket Hub). `POST /api/v1/capture` saves a task, note, journal moment or any kind an app declares, with a per-user request ID. See [Today and capture](daily-and-capture.md) for the adapter boundaries and receipt behavior.
+
+`GET /api/v1/waiting` gathers what waits for the person in every app that says so (a memo to sort, a visit to rate), and `POST /api/v1/waiting/decide` does one of an app's own actions to one item. Both go through Core links (two more rules under Pocket Core → Links → Pocket Hub). See [What waits for you](daily-and-capture.md#what-waits-for-you) for every field and every answer.

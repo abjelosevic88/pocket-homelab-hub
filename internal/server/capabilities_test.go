@@ -400,8 +400,9 @@ func TestWhoOffersIsRememberedBriefly(t *testing.T) {
 	}
 }
 
-// Hub asks for the two capabilities in every app with one rule each, next to
-// the activity links it already declared.
+// Hub asks for its capabilities (a widget, quick capture, what waits, deciding
+// it) in every app with one rule each, next to the activity links it already
+// declared.
 func TestManifestAsksForEveryApp(t *testing.T) {
 	f := dailySetup(t, func(w http.ResponseWriter, r *http.Request) {})
 	f.s.uses = []core.Use{{App: "habits", Scopes: []string{"events:read"}, Reason: "x"}}
@@ -412,7 +413,7 @@ func TestManifestAsksForEveryApp(t *testing.T) {
 		}
 		got = append(got, u.App+" "+strings.Join(u.Scopes, ","))
 	}
-	if want := "* pocket:widget|* pocket:capture|habits events:read"; strings.Join(got, "|") != want {
+	if want := "* pocket:widget|* pocket:capture|* pocket:waiting|* pocket:decide|habits events:read"; strings.Join(got, "|") != want {
 		t.Fatalf("uses %q, want %q", strings.Join(got, "|"), want)
 	}
 }
