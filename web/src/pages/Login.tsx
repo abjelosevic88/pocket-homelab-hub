@@ -15,14 +15,14 @@ export default function Login({ mode }: { mode: 'login' | 'setup' }) {
 
   if (status && user) return <Navigate to={(loc.state as { from?: string })?.from || '/'} replace />
   if (status && mode === 'setup' && !status.needs_setup) return <Navigate to="/login" replace />
-  if (status && mode === 'login' && status.needs_setup) return <Navigate to="/setup" replace />
+  if (status && mode === 'login' && status.needs_setup) return <Navigate to={{ pathname: '/setup', search: window.location.search }} replace />
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('')
     try { await api.post(`${V1}/auth/${mode}`, form); await refresh(); navigate('/') } catch (e: unknown) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   const from = (loc.state as { from?: string })?.from || '/'
-  const sso = mode === 'login' && status?.oidc
+  const sso = status?.oidc
   const pwAllowed = status?.password_login !== false
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }))
 
@@ -31,7 +31,7 @@ export default function Login({ mode }: { mode: 'login' | 'setup' }) {
       <div className="login">
         <img src="/pocket-box.png" alt="" width={88} height={88} className="login-logo" />
         <h1>{mode === 'setup' ? 'Welcome to Pocket Box' : 'Welcome home'}</h1>
-        <p>{mode === 'setup' ? 'Create your account to get started.' : 'Sign in to see your apps, photos and plans.'}</p>
+        <p>{mode === 'setup' ? (sso ? 'Welcome! Sign in to get started.' : 'Create your account to get started.') : 'Sign in to see your apps, photos and plans.'}</p>
         {sso && <a className="btn primary lg block" href={`${V1}/auth/oidc/start?next=${encodeURIComponent(from)}`}>Sign in</a>}
         {sso && pwAllowed && !showPw && <button className="btn link" onClick={() => setShowPw(true)}>Use a password instead</button>}
         {(!sso || showPw) && pwAllowed && (
